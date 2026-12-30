@@ -1,0 +1,170 @@
+<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:"><title>小丑指数 · 小丑AI</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:730px;background:#161722;color:#faf9f6;font:16px/1.6 system-ui,sans-serif;padding:18px}header{display:flex;justify-content:space-between;font-weight:bold;color:#ffce51;margin:12px 0 25px}h1{font-size:clamp(27px,6vw,39px);margin:0;letter-spacing:-1px}p{margin:7px 0 16px}section{background:#fffdf8;color:#242432;border-radius:19px;padding:clamp(15px,4vw,28px);margin:16px 0}button,.btn,input,textarea,select{font:inherit;border-radius:10px;padding:10px;border:1px solid #dad9dc;background:white;color:inherit;min-width:0;max-width:100%}button,.btn{cursor:pointer;font-weight:650;font-size:15px}button:hover,.btn:hover{border-color:#e54d47}textarea{width:100%;font-size:15px;resize:vertical}small,summary{font-size:14px;color:#606172}summary{cursor:pointer}label{display:block;font-size:14px}input,select{display:block;width:100%;margin-top:5px;font-size:16px}.opts{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:8px;margin:12px 0}.row{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0}.primary{background:#ffcf4a;border:0;width:100%;font-size:19px;padding:13px}h2{font-size:21px;margin:14px 0 8px}#err{color:#b62239;white-space:pre-line}#report:empty{display:none}table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:right;padding:8px 0;border-bottom:1px solid #e8e7e0}td:first-child,th:first-child{text-align:left}td:nth-child(2){color:#c73546;font-weight:bold}progress{accent-color:#d82f49;width:100%;height:14px}.card{border:2px solid #25222a;border-radius:14px;background:#ffefbe;padding:18px;text-align:center}.score{font-weight:950;line-height:1.1;font-size:58px;color:#cd263e}.ev{padding:10px 0;border-bottom:1px solid #ddd;overflow-wrap:anywhere}.ev input{display:inline;width:auto}details{margin:12px 0}#flag{color:#a3303c}footer{color:#c5c5cc;font-size:13px;text-align:center}
+</style>
+<header><span>🤡 小丑AI</span><span>本地计算　/　01</span></header><h1>你的小丑指数有多高？</h1><p>看看谁先开口，谁等得久，谁又替谁找了借口。</p>
+<section><div class="row"><label class="btn">导入 TXT<input hidden style="display:none" type=file id=file accept=".txt,text/plain"></label><button id=trial>试用示例</button><button id=clear>清空</button></div>
+<textarea id=raw rows=7 spellcheck=false placeholder="2026-12-01 08:00:00 我：早安&#10;2026-12-01 09:10:12 她：早呀"></textarea>
+<small id=flag></small><details><summary>微信、QQ 记录怎么填？</summary>每行一条，按时间从早到晚，使用上方格式。昵称必须固定。也支持日期单列一行后逐行写「08:00 我：早」。没有时间时直接写「我：早」，仅统计可核实项目。去掉引用、系统提示和第三人的消息。只读 UTF-8 纯文本，不读截图、数据库。请先脱敏。</details>
+<div class=opts><label>本人昵称<input id=me value="我"></label><label>查找原话<input id=key value="我想你了"></label><label>分段间隔<select id=gap><option>4</option><option>8</option><option selected>12</option><option>24</option></select></label></div>
+<small>相邻消息相隔指定小时数即另起一段，首条计入开场。</small>
+<p id=err role=alert></p><button class=primary id=run>开始鉴定 →</button></section>
+<section id=report aria-live=polite></section>
+<footer>只在本页计算，不上传或保存聊天记录。娱乐测评，无法确定对方心意。</footer>
+<script>
+'use strict';
+function analyze(raw,me='我',key='我想你了',gap=12,exclude=[]){
+ me=me.trim();key=key.trim()
+ if(raw.length>8000000)throw Error('文本过长，请分段分析。');if(!me||!key||![4,8,12,24].includes(gap))throw Error('请填写本人昵称、搜索词并选择有效间隔。')
+ const records=[], bad=[], names=new Set()
+ let day='',pending=null
+ function add(who,msg,stamp,n){
+  who=who.trim();msg=msg.trim()
+  if(!msg||!who){bad.push(n);return}
+  let time=null
+  if(stamp){
+   let m=stamp.match(/^(\d{4})[-/.年](\d\d?)[-/.月](\d\d?)日?[ T]+(\d\d?):(\d\d)(?::(\d\d))?$/)
+   if(!m)throw Error('第 '+n+' 行时间无效，请补全年月日。')
+   let [y,mo,d,h,i,s]=m.slice(1).map(x=>Number(x||0))
+   time=Date.UTC(y,mo-1,d,h,i,s)/1000
+   if(new Date(time*1000).toISOString().slice(0,10)!==[y,String(mo).padStart(2,0),String(d).padStart(2,0)].join('-')||h>23||i>59||s>59)throw Error('第 '+n+' 行日期或时间无效。')
+  }
+  names.add(who);records.push({p:who===me?0:1,msg,time,n})
+ }
+ const date='\\d{4}[-/.年]\\d{1,2}[-/.月]\\d{1,2}日?',clock='\\d{1,2}:\\d{2}(?::\\d{2})?'
+ const prefix=new RegExp('^\\[?(?:('+date+')[ T]+)?('+clock+')\\]?\\s+(.+)$')
+ const suffix=new RegExp('^(.{1,48}?)\\s+('+date+'[ T]+'+clock+')$')
+ raw.replace(/^\uFEFF/,'').split(/\r?\n/).forEach((row,j)=>{
+  let n=j+1,r=row.trim();if(!r)return
+  if(pending){add(pending[0],r,pending[1],pending[2]);pending=null;return}
+  if(new RegExp('^'+date+'$').test(r)){day=r;return}
+  let stamp='',m=prefix.exec(r),q=suffix.exec(r)
+  if(m){if(m[1])day=m[1];stamp=day+' '+m[2];r=m[3]}
+  else if(q&&!/[：:]/.test(q[1])){pending=[q[1],q[2],n];return}
+  let z=r.match(/^([^：:\t]{1,48}?)(?:[：:]|\t)\s*(.+)$/)
+  if(z)add(z[1],z[2],stamp,n)
+  else if(m&&r.length<=48)pending=[r,stamp,n]
+  else bad.push(n)
+ })
+ if(pending)bad.push(pending[2])
+ if(!records.length)throw Error('没有识别到消息。请按「我：内容」逐行粘贴。')
+ if(names.size>2)throw Error('发现超过两个昵称。请拆分群聊或统一昵称。')
+ if(!names.has(me))throw Error('未找到本人昵称，请与消息左侧完全一致。')
+ const dated=records.filter(a=>a.time!==null)
+ for(let j=1;j<dated.length;j++)if(dated[j].time<dated[j-1].time)throw Error('第 '+dated[j].n+' 行时间倒序，请按时间从早到晚排列。')
+ let timed=dated.length===records.length, sides=[0,1].map(()=>({messages:0,characters:0,starts:0,morning:0,night:0,hits:0,rescue:0,long:0,gift:0,hope:0,excuse:0,wait:[],elapsed:[]}))
+ let prev,first,run=0,events=[],sessions=0,ignored=new Set(exclude)
+ const rules=[
+ ['excuse',/(?:他|她|你|TA)(?:也许|一定|可能|应该|大概|估计|只是|肯定|或许|最近|在|是|太|比较|又|真的|就|本来|都|还|没空|工作|现在|这几天|有点|不太|实在){1,9}(?:忙|没看(?:到|见)|没注意|睡着|喜欢聊天|看手机|没空|没电|不方便)|(?:他|她|你|TA)以前对我(?:挺|很|蛮)好的/i,'替对方解释？','首席辩护律师'],
+ ['gift',/我(?:又|已经|来|再|帮你|给你|替你|刚刚|刚|都|也|就|去){0,5}(?:买了|付了|转了|订了|送了|发了红包|打车|做完了|改好了)|给你(?:转了|买了|点了|送了)/,'主动付出？','金牌后勤'],
+ ['hope',/是不是(?:也|还|有点)?喜欢我|(?:我们|我)(?:是不是|应该|一定|肯定|会|还|有|也|又){1,6}(?:机会|希望|在一起)|他一定爱我|她一定爱我/,'过度解读？','阅读理解大师']]
+ for(let a of records){
+  let s=sides[a.p],txt=a.msg,dt=prev&&timed?a.time-prev.time:null
+  let start=!prev||(timed&&dt>=gap*3600)
+  let tags=[]
+  function mark(k,tag){if(k!=='rescue'&&ignored.has(a.n))return;s[k]++;tags.push(tag)}
+  s.messages++;s.characters+=Array.from(txt).length
+  if(txt.includes(key))s.hits++
+  if(/^(早安|早上好|早呀|早啊)/.test(txt))s.morning++
+  if(/^(晚安|好梦)/.test(txt))s.night++
+  if(start){sessions++;s.starts++;run=1;first=a}
+  else if(prev.p!==a.p){
+   if(timed){s.wait.push(dt);s.elapsed.push(a.time-first.time)}
+   if(Array.from(prev.msg).length>=80&&Array.from(txt).length<=4&&!ignored.has(prev.n)){
+    sides[prev.p].long++;events.push({line:prev.n,who:prev.p,tags:['长文收到短回复']})
+   }
+   run=1;first=a
+  }else{
+   run++
+   if(timed&&dt>=1800)mark('rescue','间隔半小时以上再次开口')
+  }
+  if(!/^[>＞“「]|^引用|不是.{0,6}忙|别再|不要再|没给你|并不|没有给你/.test(txt))
+   for(let [k,re,label] of rules)if(re.test(txt))mark(k,label)
+  if(tags.length)events.push({line:a.n,who:a.p,tags})
+  prev=a
+ }
+ function med(a){let b=[...a].sort((x,y)=>x-y),m=b.length>>1;return b.length?(b[m]+b[(b.length-1)>>1])/2:null}
+ for(let s of sides){let a=s.wait;s.replies=a.length;s.average=a.length?Math.round(a.reduce((x,y)=>x+y,0)/a.length):null;s.median=med(a);s.max=a.length?a.reduce((x,y)=>Math.max(x,y)):null;s.fromFirst=med(s.elapsed);delete s.elapsed;delete s.wait;if(!timed){s.starts=null;s.rescue=null}}
+ let [a,b]=sides,delta=k=>Math.max(0,a[k]-b[k]),cap=x=>Math.min(100,Math.round(x))
+ let reasons=[]
+ if(!timed)reasons.push('时间戳不完整，无法统计主动开场、冷场和回复耗时')
+ if(bad.length)reasons.push('有未解析行，请先修正')
+ if(records.length<12||Math.min(a.messages,b.messages)<3)reasons.push('至少需要12条消息，且双方各至少3条')
+ if(timed&&sessions<3)reasons.push('至少需要3段对话')
+ if(timed&&Math.min(a.replies,b.replies)<2)reasons.push('双方各需至少2次段内回复')
+ let dims=[
+ timed?cap(85*delta('starts')/sessions+5*delta('rescue')):null,
+ a.replies&&b.replies?cap(25*Math.max(0,Math.log2((b.median+60)/(a.median+60)))):null,
+ cap(25*delta('gift')+10*delta('long')),
+ cap(25*delta('hope')+10*delta('long')),
+ cap(20*delta('excuse'))]
+ let score=reasons.length?null:Math.round(dims.reduce((v,x,i)=>v+x*[25,20,20,20,15][i],0)/100)
+ let rank=score===null?'暂不评级':['人间清醒','正常人类','初具雏形','见习小丑','职业小丑','首席小丑','小丑皇帝','马戏团本人'][[10,25,40,60,75,90,99,100].findIndex(x=>score<=x)]
+ let badges=[]
+ for(let [test,name] of [[a.morning>=7,'早安供应商'],[a.night>=7,'晚安守门员'],[a.replies>=3&&a.median<=10,'闪电侠'],[timed&&sessions>=3&&a.starts/sessions>=.9,'独自双向奔赴'],[a.rescue>=3,'话题再生专家'],[a.long,'诺贝尔文学奖'],[a.excuse>=3,rules[0][3]],[a.gift>=3,rules[1][3]],[a.hope>=2,rules[2][3]],[score===100,'小丑竟是我自己']])if(test)badges.push(name)
+ let type=score===null?'待补充':score<=25?'平衡观察型':['话题发动型','守候型','后勤型','脑补型','辩护型'][dims.indexOf(Math.max(...dims))]
+ let joke=score===null?'聊天记录还没翻完，先别急着戴红鼻子。':score===100?'马戏团面试官看完报告，把自己的椅子让给了你。':score<=25?'红鼻子先收起来，样本里没太多失衡信号。':({话题发动型:'你们的聊天框靠你每天手动开机。',守候型:'你们的消息好像跨了好几个时区。',后勤型:'聊天框快被你用成服务台了。',脑补型:'阅读理解满分，出题人还没公布答案。',辩护型:'对方还没解释，你的辩护词已经写完了。'})[type]
+ return {score,rank,type,joke,badges,dims,sides,events,reasons,lines:records.length,skipped:bad,sessions:timed?sessions:null,gap}
+}
+if(typeof module!=='undefined'){
+ module.exports=analyze
+ if(require.main===module){
+  const [path,me,key,gap,omit]=process.argv.slice(2)
+  try{console.log(JSON.stringify(analyze(require('fs').readFileSync(path||0,'utf8'),me,key,Number(gap||12),omit?omit.split(',').map(Number):[]),null,2))}
+  catch(e){console.error(e.message);process.exitCode=1}
+ }
+}
+
+
+const sample="2026-12-01 08:00:00 我：早安\n2026-12-01 08:32:00 我：我想你了\n2026-12-01 09:04:00 我：你应该在忙吧\n2026-12-01 15:36:00 她：抱歉，今天开会\n2026-12-01 15:36:08 我：好，先忙\n2026-12-02 08:00:00 我：早安\n2026-12-02 08:32:00 我：我给你买了早餐\n2026-12-02 09:04:00 我：你可能没看到\n2026-12-02 15:36:00 她：谢谢\n2026-12-02 15:36:08 我：好\n2026-12-03 08:00:00 我：我想你了\n2026-12-03 08:32:00 我：我给你订了票\n2026-12-03 09:04:00 我：你应该在忙\n2026-12-03 15:36:00 她：我去不了\n2026-12-03 15:36:08 我：嗯，我退了\n", $=x=>document.getElementById(x)
+let excluded=new Set(),last,original,trial=false
+const sec=n=>n==null?'—':n<60?n+'秒':(n>=3600?Math.floor(n/3600)+'时':'')+Math.floor(n%3600/60)+'分'+(n%60?n%60+'秒':'')
+function reset(){excluded.clear();last=null;original=null;$('report').replaceChildren();$('err').textContent='';$('flag').textContent=trial?'虚构示例 · 结果仅供演示':''}
+function input(v,d=false){$('raw').value=v;trial=d;reset()}
+function calc(re=false){
+ if(!re)reset()
+ let r
+ try{r=analyze($('raw').value,$('me').value,$('key').value,+$('gap').value,[...excluded])}catch(e){$('err').textContent=e.message;return}
+ if(!re)original=r.score
+ last=r
+ const host=$('report');host.replaceChildren()
+ function el(tag,text,parent=host,cls=''){let n=document.createElement(tag);n.textContent=text;n.className=cls;parent.append(n);return n}
+ const title=trial?'虚构示例 · 小丑指数':'我的小丑指数'
+ let card=el('div','',host,'card');el('strong',title,card);el('div',r.score===null?'—':r.score+'%',card,'score');el('b',r.rank+' · '+r.type,card);el('p',r.joke,card);el('small','小丑AI　/　仅供娱乐',card)
+ if(r.reasons.length)el('p',r.reasons.join('。')+'。')
+ if(r.skipped.length)el('p','未识别行号：'+r.skipped.slice(0,30).join('、'))
+ if(r.score!==null){let btn=el('button','保存匿名晒分卡 PNG');btn.onclick=save}
+ el('h2','谁先开口？');el('small',r.lines+' 条消息 · '+(r.sessions??'未知')+' 段对话 · '+r.gap+' 小时分段')
+ let table=el('table','')
+ function row(arr,tag='td'){let tr=el('tr','',table);arr.forEach(s=>el(tag,s,tr))}
+ row(['项目','我','对方'],'th')
+ for(let [k,name] of Object.entries({messages:'消息数',characters:'字数',starts:'主动开场',morning:'早安',night:'晚安',rescue:'冷场补话',hits:'包含搜索词',replies:'有效回复',average:'平均回复',median:'回复中位数',max:'最长回复',fromFirst:'从首条算 · 中位',long:'长文短答',gift:'付出候选',hope:'脑补候选',excuse:'辩护候选'}))row([name,...r.sides.map(s=>['average','median','max','fromFirst'].includes(k)?sec(s[k]):s[k]??'—')])
+ el('small','对方列的回复时间就是你等的时间。按上一条算，首条口径另列。跨段及未回复不计。')
+ if(r.score!==null){
+ el('h2','五维评分');r.dims.forEach((d,i)=>{el('div',['主动开场 25%','回复落差 20%','单方付出 20%','自我感动 20%','主动辩护 15%'][i]+'　·　'+d+' 分');let g=el('progress','');g.max=100;g.value=d})
+ el('p','成就　'+(r.badges.join(' / ')||'暂无'))
+ el('p',r.score>25?'试试约一个具体时间，看对方不方便时会不会主动另约。若对方已明确拒绝，请尊重边界。':'少猜一句话的意思，多留意双方是否愿意兑现约定。')}
+ el('h2','逐条复核');el('small','下方含原话，请勿公开截图。排除误判只改变该行的语义标记，不改变实际消息和间隔。')
+ if(re)el('p','已排除 '+excluded.size+' 行'+(r.score!==null?'　原始 '+original+' → 现在 '+r.score:''))
+ const lines=$('raw').value.split(/\r?\n/),all=analyze($('raw').value,$('me').value,$('key').value,+$('gap').value).events
+ let pos=0
+ function more(){let start=pos;for(let ev of all.slice(start,start+30)){pos++;let n=el('div','',host,'ev');el('small','第 '+ev.line+' 行 · '+ev.tags.join(' / '),n);el('div',lines[ev.line-1].slice(0,145),n)
+ if(ev.tags.some(s=>!s.startsWith('间隔'))){let lab=el('label','排除本行语义判断 ',n),cb=el('input','',lab);cb.type='checkbox';cb.checked=excluded.has(ev.line);cb.onchange=()=>{if(cb.checked)excluded.add(ev.line);else excluded.delete(ev.line)}}}
+ if(pos<all.length){let b=el('button','继续查看');b.onclick=()=>{b.remove();more()}}}
+ if(all.length){let b=el('button','申请复议 · 重新计算');b.onclick=()=>calc(true);more()}else el('p','未发现符合规则的标记。')
+ host.scrollIntoView({block:'start'})
+}
+function save(){
+ let c=document.createElement('canvas');c.width=960;c.height=1080;let g=c.getContext('2d')
+ g.fillStyle='#ffda64';g.fillRect(0,0,960,1080);g.fillStyle='#fffaf1';g.fillRect(48,48,864,984)
+ function line(str,y,z,col='#1c1c29'){g.font='bold '+z+'px sans-serif';g.fillStyle=col;g.textAlign='center';g.fillText(str,480,y,805)}
+ line(trial?'小丑指数 · 虚构示例':'我的小丑指数',183,68);line(last.score+'%',460,227,'#d62e40');line(last.rank,603,78);line(last.badges.slice(0,2).join(' · ')||last.type,718,42);line(last.joke,838,34);line('小丑AI   /   娱乐测评',965,30)
+ let a=document.createElement('a');a.href=c.toDataURL();a.download='小丑指数.png';a.click()
+}
+$('run').onclick=()=>calc()
+$('trial').onclick=()=>{if($('raw').value&&!confirm('用虚构示例替换当前输入？'))return;$('me').value='我';$('key').value='我想你了';$('gap').value='12';input(sample,true);calc()}
+$('clear').onclick=()=>{$('file').value='';$('me').value='我';$('key').value='我想你了';input('')}
+$('raw').oninput=()=>{if(!$('raw').value)trial=false;reset()}
+for(let id of ['key','gap','me'])$(id).oninput=reset
+$('file').onchange=async e=>{let f=e.target.files[0];if(!f)return;e.target.value='';try{if(f.size>8000000)throw Error();input(new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer()))}catch{reset();$('err').textContent='请改用 8 MB 以内 UTF-8 文本。'}}
+</script></html>
